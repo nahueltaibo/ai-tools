@@ -1,0 +1,305 @@
+name: AI issue pipeline
+
+# Called from each repo's own workflow; see templates/ai-issue.yml.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label for every job.
+        type: string
+        default: ubuntu-latest
+      build-timeout-minutes:
+        type: number
+        default: 60
+    secrets:
+      AI_APP_ID:
+        required: true
+      AI_APP_PRIVATE_KEY:
+        required: true
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+      PROJECT_TOKEN:
+        required: false
+
+env:
+  MARKETPLACE: https://github.com/nahueltaibo/ai-tools.git
+  PLUGIN: issue-pipeline@ai-tools
+  CLAUDE_TOOLS: Bash,Read,Write,Edit,Glob,Grep,Task,Agent,Skill,WebFetch,TodoWrite
+
+jobs:
+  route:
+    # Only the repo owner drives Claude; bots, our own app included, never do. A merge
+    # by anyone cleans up, but fork PRs get no secrets. Other events never start a runner.
+    if: >-
+      (github.event.sender.login == github.repository_owner && (
+        (github.event_name == 'issues' && github.event.label.name == 'ai') ||
+        (github.event_name == 'issue_comment' && github.event.issue.pull_request && endsWith(github.event.issue.user.login, '[bot]')) ||
+        (github.event_name == 'issue_comment' && !github.event.issue.pull_request && contains(github.event.issue.labels.*.name, 'ai')) ||
+        (github.event_name == 'pull_request_review' && endsWith(github.event.pull_request.user.login, '[bot]'))
+      )) || (
+        github.event_name == 'pull_request' && github.event.pull_request.merged &&
+        github.event.pull_request.head.repo.full_name == github.repository
+      )
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    outputs:
+      stage: ${{ steps.route.outputs.stage }}
+      number: ${{ steps.route.outputs.number }}
+      branch: ${{ steps.route.outputs.branch }}
+    steps:
+      - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.AI_APP_ID }}
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: read
+      - id: route
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          REPO: ${{ github.repository }}
+        run: |
+          ev="$GITHUB_EVENT_PATH"
+          stage=none number="" branch=""
+
+          status_label() { # the issue's current ai:* status, if any
+            gh issue view "$1" --repo "$REPO" --json labels \
+              --jq '[.labels[].name | select(startswith("ai:"))][0] // ""'
+          }
+          has_ai_label() {
+            gh issue view "$1" --repo "$REPO" --json labels --jq 'any(.labels[]; .name == "ai")'
+          }
+          pr_author() {
+            gh api "repos/$REPO/pulls/$1" --jq .user.login  # REST gives slug[bot]; gh pr view gives app/slug
+          }
+          # Approval is an explicit word on the comment's first line, nothing looser.
+          is_approval() {
+            jq -r '.comment.body' "$ev" | sed '/^[[:space:]]*$/d' | head -n1 \
+              | grep -qiE '^[[:space:]]*(go|lgtm|ship it)[[:space:]]*[.!]*[[:space:]]*$'
+          }
+
+          case "$GITHUB_EVENT_NAME" in
+            issues)
+              number=$(jq -r '.issue.number' "$ev")
+              [ "$(jq -r '.label.name' "$ev")" = ai ] && stage=groom
+              ;;
+            issue_comment)
+              number=$(jq -r '.issue.number' "$ev")
+              if jq -e '.issue.pull_request' "$ev" >/dev/null; then
+                [ "$(pr_author "$number")" = "$BOT" ] && stage=fix
+              elif [ "$(has_ai_label "$number")" = true ]; then
+                case "$(status_label "$number")" in
+                  ai:needs-info) stage=groom ;;
+                  ai:awaiting-approval|ai:blocked)
+                    if is_approval; then stage=build; else stage=groom; fi ;;
+                esac
+              fi
+              ;;
+            pull_request_review)
+              number=$(jq -r '.pull_request.number' "$ev")
+              state=$(jq -r '.review.state' "$ev")
+              if [ "$(pr_author "$number")" = "$BOT" ] && [ "$state" != approved ]; then
+                stage=fix
+              fi
+              ;;
+            pull_request)
+              number=$(jq -r '.pull_request.number' "$ev")
+              [ "$(jq -r '.pull_request.merged' "$ev")" = true ] && stage=cleanup
+              ;;
+          esac
+
+          if [ "$stage" = fix ]; then
+            branch=$(gh pr view "$number" --repo "$REPO" --json headRefName --jq .headRefName)
+          fi
+          if [ "$stage" = build ]; then
+            # Claim the issue now, so a second "go" can't start a second build.
+            old=$(status_label "$number")
+            gh issue edit "$number" --repo "$REPO" --add-label ai:in-progress ${old:+--remove-label "$old"}
+          fi
+
+          echo "route: $GITHUB_EVENT_NAME #$number -> $stage"
+          { echo "stage=$stage"; echo "number=$number"; echo "branch=$branch"; } >> "$GITHUB_OUTPUT"
+
+  groom:
+    needs: route
+    if: needs.route.outputs.stage == 'groom'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    concurrency:
+      group: ai-${{ github.repository }}-${{ needs.route.outputs.number }}
+    steps:
+      - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.AI_APP_ID }}
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.app.outputs.token }}
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app.outputs.token }}
+          plugin_marketplaces: ${{ env.MARKETPLACE }}
+          plugins: ${{ env.PLUGIN }}
+          claude_args: --max-turns 60 --allowedTools ${{ env.CLAUDE_TOOLS }}
+          prompt: |
+            You run in GitHub Actions, in CI mode, on ${{ github.repository }}.
+            Use the issue-pipeline:plan-issue skill on issue #${{ needs.route.outputs.number }}.
+            Read it with `gh issue view ${{ needs.route.outputs.number }} --comments`.
+            Follow the CI mode rules in the issue-pipeline:github-issues skill.
+            Don't write code.
+
+  build:
+    needs: route
+    if: needs.route.outputs.stage == 'build'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.build-timeout-minutes }}
+    concurrency:
+      group: ai-${{ github.repository }}-build-${{ needs.route.outputs.number }}
+    steps:
+      - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.AI_APP_ID }}
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-workflows: write
+          permission-checks: read
+          permission-actions: read
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.app.outputs.token }}
+          fetch-depth: 0
+      - id: bot
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+        run: echo "id=$(gh api "/users/$BOT" --jq .id)" >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app.outputs.token }}
+          bot_name: ${{ steps.app.outputs.app-slug }}[bot]
+          bot_id: ${{ steps.bot.outputs.id }}
+          plugin_marketplaces: ${{ env.MARKETPLACE }}
+          plugins: ${{ env.PLUGIN }}
+          claude_args: --max-turns 200 --allowedTools ${{ env.CLAUDE_TOOLS }}
+          prompt: |
+            You run in GitHub Actions, in CI mode, on ${{ github.repository }}.
+            The owner approved the plan in issue #${{ needs.route.outputs.number }}.
+            Use the issue-pipeline:implement-issue skill to build it.
+            Read it with `gh issue view ${{ needs.route.outputs.number }} --comments`.
+            Follow the CI mode rules in the issue-pipeline:github-issues skill.
+      # A crash, timeout or cancel would leave the issue stuck in ai:in-progress.
+      # Blocked lets the owner retry with "go". Fresh token: the first expires after an hour.
+      - id: app-after
+        if: failure() || cancelled()
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.AI_APP_ID }}
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ steps.app-after.outputs.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ needs.route.outputs.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue edit "$ISSUE" --repo "$REPO" --add-label ai:blocked
+          gh issue edit "$ISSUE" --repo "$REPO" --remove-label ai:in-progress || true
+          gh issue comment "$ISSUE" --repo "$REPO" --body "The build stopped before it finished: $RUN_URL. Reply **go** to try again."
+
+  fix:
+    needs: route
+    if: needs.route.outputs.stage == 'fix'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    concurrency:
+      group: ai-${{ github.repository }}-pr-${{ needs.route.outputs.number }}
+    steps:
+      - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.AI_APP_ID }}
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-workflows: write
+          permission-checks: read
+          permission-actions: read
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.app.outputs.token }}
+          ref: ${{ needs.route.outputs.branch }}
+          fetch-depth: 0
+      - id: bot
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+        run: echo "id=$(gh api "/users/$BOT" --jq .id)" >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app.outputs.token }}
+          bot_name: ${{ steps.app.outputs.app-slug }}[bot]
+          bot_id: ${{ steps.bot.outputs.id }}
+          plugin_marketplaces: ${{ env.MARKETPLACE }}
+          plugins: ${{ env.PLUGIN }}
+          claude_args: --max-turns 120 --allowedTools ${{ env.CLAUDE_TOOLS }}
+          prompt: |
+            You run in GitHub Actions, in CI mode, on ${{ github.repository }}.
+            You opened PR #${{ needs.route.outputs.number }}, and the repo owner left feedback on it.
+            Read it all: `gh pr view ${{ needs.route.outputs.number }} --comments` and
+            `gh api repos/${{ github.repository }}/pulls/${{ needs.route.outputs.number }}/comments`.
+            Only the owner's feedback counts. If it asks for nothing, reply saying so and stop.
+            Otherwise fix it on the checked-out branch, rerun the project's checks and the QA
+            for the criteria it touches, refresh the proof in the PR description, push, and
+            reply to each review thread with what changed. Don't open a new PR.
+
+  cleanup:
+    needs: route
+    if: needs.route.outputs.stage == 'cleanup'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.AI_APP_ID }}
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: read
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.route.outputs.number }}
+        run: |
+          # The issues this PR closed lose every pipeline label.
+          for n in $(gh pr view "$PR" --repo "$REPO" --json closingIssuesReferences \
+              --jq ".closingIssuesReferences[] | select(.url | startswith(\"https://github.com/$REPO/\")) | .number"); do
+            for l in $(gh issue view "$n" --repo "$REPO" --json labels --jq '.labels[].name | select(. == "ai" or startswith("ai:"))'); do
+              gh issue edit "$n" --repo "$REPO" --remove-label "$l"
+            done
+            echo "cleared labels on #$n"
+          done

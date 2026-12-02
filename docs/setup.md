@@ -1,13 +1,13 @@
 # Setting up a repo
 
-What a repo needs before the issue pipeline can run on it. The workflows themselves come in the next phase.
+What a repo needs before the issue pipeline can run on it.
 
 ## 1. GitHub App
 
 Claude acts through its own GitHub App, so everything it does shows as `<app-name>[bot]` and a PR it opens still triggers CI. Create the app once, at **github.com → Settings → Developer settings → GitHub Apps → New GitHub App**:
 
 - **Webhook:** turn it off. Actions gets its events from the repo.
-- **Repository permissions:** Contents, Issues and Pull requests read and write. Metadata read.
+- **Repository permissions:** Contents, Issues, Pull requests and Workflows read and write. Actions, Checks and Metadata read. Workflows lets a fix touch `.github/workflows`, and Actions and Checks let Claude read CI results.
 - **Where it can be installed:** only on this account.
 
 Then generate a private key, and install the app on each repo that uses the pipeline.
@@ -30,3 +30,30 @@ scripts/setup-labels.sh <owner/repo> [<owner/repo> ...]
 ```
 
 It creates `ai`, the label you add to hand over an issue, plus the status labels Claude sets as it works. Running it again updates them in place.
+
+## 4. Workflow
+
+Copy [`templates/ai-issue.yml`](../templates/ai-issue.yml) to `.github/workflows/ai-issue.yml`. It calls the shared workflow in this repo, so fixes here reach every repo at once. Set the repo's `CI_RUNNER` variable to run on a self-hosted runner. Without it, jobs run on `ubuntu-latest`.
+
+Turn on **Settings → General → Automatically delete head branches**, so merged PR branches go away.
+
+## How a run is routed
+
+Every event first hits a small `route` job. It ignores anything not sent by the repo owner, then picks one stage:
+
+| Event | Condition | Stage |
+| --- | --- | --- |
+| `ai` label added | | groom |
+| Comment on an issue | status `ai:needs-info` | groom |
+| Comment on an issue | status `ai:awaiting-approval` or `ai:blocked`, first line is `go`, `lgtm` or `ship it` | build |
+| Comment on an issue | the same statuses, anything else | groom |
+| Comment or review on a PR the app opened | review isn't an approval | fix |
+| PR merged | | cleanup: drops the pipeline labels from the issues it closed |
+
+Build claims the issue with `ai:in-progress` before it starts, so a second `go` doesn't start a second build. If it crashes, times out or is cancelled, the issue moves to `ai:blocked` with a link to the run, and `go` retries it.
+
+## Limits
+
+- **User-owned repos only.** The owner check compares the sender with the repo owner, which for an org repo is the org, so nothing would ever run.
+- **Builds over an hour can fail to push.** App tokens expire after 60 minutes, and the build can't refresh its own. Keep `build-timeout-minutes` near 60 until that changes.
+- **Claude reads the issue with full shell access.** Only add `ai` to issues whose text you trust. Text someone else wrote could try to steer it, and the job's tokens are in its environment.
