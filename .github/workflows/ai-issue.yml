@@ -85,9 +85,9 @@ jobs:
           pr_author() {
             gh api "repos/$REPO/pulls/$1" --jq .user.login  # REST gives slug[bot]; gh pr view gives app/slug
           }
-          # Approval is an explicit word on the comment's first line, nothing looser.
+          # Approval is an explicit word on the first line the owner wrote, past any quoted reply.
           is_approval() {
-            jq -r '.comment.body' "$ev" | sed '/^[[:space:]]*$/d' | head -n1 \
+            jq -r '.comment.body' "$ev" | tr -d '\r' | sed '/^[[:space:]]*$/d; /^[[:space:]]*>/d' | head -n1 \
               | grep -qiE '^[[:space:]]*(go|lgtm|ship it)[[:space:]]*[.!]*[[:space:]]*$'
           }
 

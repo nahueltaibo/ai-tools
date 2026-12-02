@@ -45,7 +45,7 @@ Every event first hits a small `route` job. It ignores anything not sent by the 
 | --- | --- | --- |
 | `ai` label added | | groom |
 | Comment on an issue | status `ai:needs-info` | groom |
-| Comment on an issue | status `ai:awaiting-approval` or `ai:blocked`, first line is `go`, `lgtm` or `ship it` | build |
+| Comment on an issue | status `ai:awaiting-approval` or `ai:blocked`, first line outside a quote is `go`, `lgtm` or `ship it` | build |
 | Comment on an issue | the same statuses, anything else | groom |
 | Comment or review on a PR the app opened | review isn't an approval | fix |
 | PR merged | | cleanup: drops the pipeline labels from the issues it closed |
