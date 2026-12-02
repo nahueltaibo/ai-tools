@@ -284,7 +284,8 @@ jobs:
     needs: route
     if: needs.route.outputs.stage == 'fix'
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 45
+    # A fix rebuilds and reruns QA from a cold runner, as long as a build.
+    timeout-minutes: ${{ inputs.build-timeout-minutes }}
     concurrency:
       group: ai-${{ github.repository }}-pr-${{ needs.route.outputs.number }}
     steps:

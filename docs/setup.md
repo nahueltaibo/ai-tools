@@ -55,7 +55,7 @@ Build claims the issue with `ai:in-progress` before it starts, so a second `go` 
 ## Limits
 
 - **User-owned repos only.** The owner check compares the sender with the repo owner, which for an org repo is the org, so nothing would ever run.
-- **Builds over an hour can fail to push.** App tokens expire after 60 minutes, and the build can't refresh its own. Keep `build-timeout-minutes` near 60 until that changes.
+- **Builds and fixes over an hour can fail to push.** App tokens expire after 60 minutes, and the build can't refresh its own. Keep `build-timeout-minutes` near 60 until that changes.
 - **Claude reads the issue with full shell access.** Only add `ai` to issues whose text you trust. Text someone else wrote could try to steer it, and the job's tokens are in its environment.
 
 ## Toolchain
