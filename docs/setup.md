@@ -10,7 +10,7 @@ Claude acts through its own GitHub App, so everything it does shows as `<app-nam
 - **Repository permissions:** Contents, Issues, Pull requests and Workflows read and write. Actions, Checks and Metadata read. Workflows lets a fix touch `.github/workflows`, and Actions and Checks let Claude read CI results.
 - **Where it can be installed:** only on this account.
 
-Then generate a private key, and install the app on each repo that uses the pipeline.
+Then generate a private key, and install the app on `ai-tools` and on each repo that uses the pipeline. Jobs use it to check out the plugin from `ai-tools`, which may be private.
 
 ## 2. Secrets
 
@@ -33,7 +33,7 @@ It creates `ai`, the label you add to hand over an issue, plus the status labels
 
 ## 4. Workflow
 
-Copy [`templates/ai-issue.yml`](../templates/ai-issue.yml) to `.github/workflows/ai-issue.yml`. It calls the shared workflow in this repo, so fixes here reach every repo at once. Set the repo's `CI_RUNNER` variable to run on a self-hosted runner. Without it, jobs run on `ubuntu-latest`.
+Copy [`templates/ai-issue.yml`](../templates/ai-issue.yml) to `.github/workflows/ai-issue.yml`. It calls the shared workflow in this repo, so fixes here reach every repo at once. While `ai-tools` is private, allow that once in its **Settings → Actions → General → Access**: "Accessible from repositories owned by the user". Set the repo's `CI_RUNNER` variable to run on a self-hosted runner. Without it, jobs run on `ubuntu-latest`.
 
 Turn on **Settings → General → Automatically delete head branches**, so merged PR branches go away.
 
