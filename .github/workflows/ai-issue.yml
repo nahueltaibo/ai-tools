@@ -342,6 +342,9 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Private repos only: the transcript can quote code and issue text.
           show_full_output: ${{ github.event.repository.private }}
+          # The action distrusts bot-authored PRs and blocks builds. Route only sends same-repo
+          # PRs this app opened, on the owner's word, and build already ran this code.
+          restrict_untrusted_prs: "false"
           github_token: ${{ steps.app.outputs.token }}
           bot_name: ${{ steps.app.outputs.app-slug }}[bot]
           bot_id: ${{ steps.bot.outputs.id }}
@@ -355,6 +358,7 @@ jobs:
             Otherwise fix it on the checked-out branch, rerun the project's checks and the QA
             for the criteria it touches, refresh the proof in the PR description, push, and
             reply to each review thread with what changed. Don't open a new PR.
+            If something stops you, reply on the PR with what's missing before you finish.
             For Android QA, follow "Android Phone" in the issue-pipeline:implement-issue skill.
       - if: always() && env.ADB_SERVER_SOCKET != ''
         run: |
