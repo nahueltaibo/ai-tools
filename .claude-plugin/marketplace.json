@@ -1,0 +1,16 @@
+{
+  "name": "ai-tools",
+  "owner": {
+    "name": "nahueltaibo"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for working through GitHub issues."
+  },
+  "plugins": [
+    {
+      "name": "issue-pipeline",
+      "source": "./plugins/issue-pipeline",
+      "description": "Plan, build and prove GitHub issues, from a chat or from GitHub Actions."
+    }
+  ]
+}

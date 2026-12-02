@@ -1,0 +1,10 @@
+{
+  "name": "issue-pipeline",
+  "version": "0.1.0",
+  "description": "Plan, build and prove GitHub issues, from a chat or from GitHub Actions.",
+  "author": {
+    "name": "nahueltaibo"
+  },
+  "repository": "https://github.com/nahueltaibo/ai-tools",
+  "license": "MIT"
+}
