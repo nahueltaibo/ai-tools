@@ -1,6 +1,7 @@
 ---
 name: github-issues
-description: Use when starting work on a GitHub issue, finishing it, or opening a PR for it (e.g. "work on #96", "pick up this issue", a github.com/.../issues/N link). Covers acceptance criteria, the project's In Progress status, ticking validated checkboxes, and linking the PR so it closes the issue.
+description: >-
+  Use when starting work on a GitHub issue, finishing it, or opening a PR for it (e.g. "work on #96", "pick up this issue", a github.com/.../issues/N link). Covers acceptance criteria, the project's In Progress status, ticking validated checkboxes, and linking the PR so it closes the issue.
 ---
 
 # GitHub Issues

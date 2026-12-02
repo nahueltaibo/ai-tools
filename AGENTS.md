@@ -21,5 +21,6 @@ If a change needs any of these, stop and ask. When in doubt, leave it out.
 ## Changing a skill
 
 - Keep each `SKILL.md` working in both modes: an interactive chat, and CI mode when `GITHUB_ACTIONS=true`.
+- Write each `description` as a `>-` block. Unquoted, YAML cuts it at the first ` #`, such as in "implement #96".
 - Bump `version` in the plugin's `plugin.json` so installs pick up the change.
 - Run `claude plugin validate .` before you push.

@@ -1,6 +1,7 @@
 ---
 name: plan-issue
-description: Use when asked to plan, refine, or flesh out a GitHub issue before it's built (e.g. "plan #96", "write up this issue", "add acceptance criteria to #42"). The main session drafts a plan with subtasks, a Sonnet reviewer checks it against the real code for up to 3 rounds, and the issue gets updated with details, plan, and acceptance criteria. Doesn't write code.
+description: >-
+  Use when asked to plan, refine, or flesh out a GitHub issue before it's built (e.g. "plan #96", "write up this issue", "add acceptance criteria to #42"). The main session drafts a plan with subtasks, a Sonnet reviewer checks it against the real code for up to 3 rounds, and the issue gets updated with details, plan, and acceptance criteria. Doesn't write code.
 ---
 
 # Plan Issue

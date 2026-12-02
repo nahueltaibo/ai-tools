@@ -1,6 +1,7 @@
 ---
 name: implement-issue
-description: Use when implementing a code change, such as "implement #96", "build this issue", or "make this change". Runs an Opus implementer, up to 3 Sonnet review rounds, a QA pass with screenshots for UI changes, then opens the PR with that proof. Not for planning, questions, docs-only edits, or reviews.
+description: >-
+  Use when implementing a code change, such as "implement #96", "build this issue", or "make this change". Runs an Opus implementer, up to 3 Sonnet review rounds, a QA pass with screenshots for UI changes, then opens the PR with that proof. Not for planning, questions, docs-only edits, or reviews.
 ---
 
 # Implement Issue
