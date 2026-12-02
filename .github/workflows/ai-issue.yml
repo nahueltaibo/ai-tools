@@ -172,6 +172,8 @@ jobs:
           PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Private repos only: the transcript can quote code and issue text.
+          show_full_output: ${{ github.event.repository.private }}
           github_token: ${{ steps.app.outputs.token }}
           claude_args: --max-turns 60 --plugin-dir ${{ env.PLUGIN_DIR }} --allowedTools ${{ env.CLAUDE_TOOLS }}
           prompt: |
@@ -241,6 +243,8 @@ jobs:
           PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Private repos only: the transcript can quote code and issue text.
+          show_full_output: ${{ github.event.repository.private }}
           github_token: ${{ steps.app.outputs.token }}
           bot_name: ${{ steps.app.outputs.app-slug }}[bot]
           bot_id: ${{ steps.bot.outputs.id }}
@@ -336,6 +340,8 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Private repos only: the transcript can quote code and issue text.
+          show_full_output: ${{ github.event.repository.private }}
           github_token: ${{ steps.app.outputs.token }}
           bot_name: ${{ steps.app.outputs.app-slug }}[bot]
           bot_id: ${{ steps.bot.outputs.id }}
