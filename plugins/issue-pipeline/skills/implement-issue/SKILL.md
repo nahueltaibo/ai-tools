@@ -72,6 +72,16 @@ When `GITHUB_ACTIONS=true`, follow the CI mode rules in the `github-issues` skil
 
 - **Start** by setting `ai:in-progress`. The workflow only starts a build after the owner approved the plan, so don't ask whether to go ahead.
 - **The checkout is already isolated.** Branch in place instead of making a worktree.
-- **UI proof** comes from the runner. Start web apps the way the project docs say and drive them with Playwright. Run desktop apps under a virtual display (`Xvfb :99 &` with `DISPLAY=:99`). Use an Android device when the job's environment names one through `ADB_SERVER_SOCKET`.
+- **UI proof** comes from the runner. Start web apps the way the project docs say and drive them with Playwright. Run desktop apps under a virtual display (`Xvfb :99 &` with `DISPLAY=:99`). Use an Android device when the job's environment names one through `ADB_SERVER_SOCKET`, following Android Phone below.
+
+### Android Phone
+
+`ADB_SERVER_SOCKET` and `ANDROID_SERIAL` already point plain `adb` commands at a shared phone. Other jobs use it too, so hold its lock only while you use it:
+
+1. **Take the lock:** `adb shell mkdir /data/local/tmp/ci.lock`. It succeeds for only one job. Then write `"$GITHUB_RUN_ID $(date +%s)"` to `/data/local/tmp/ci.lock/owner`.
+2. **If it's taken**, read `owner`. Older than 30 minutes means a dead job: remove the lock and take it. Otherwise retry every 30 seconds for up to 10 minutes. Then skip the phone and say in the PR which Android criteria still need a manual check.
+3. **Prepare:** wake and unlock it (`input keyevent KEYCODE_WAKEUP`, `wm dismiss-keyguard`), install with `adb install -r`, and `pm clear` the app first.
+4. **Drive it:** `uiautomator dump` reads the screen, `input tap`, `input text` and `input swipe` act on it, and `adb exec-out screencap -p > <file>.png` takes screenshots.
+5. **Release:** `adb shell rm -rf /data/local/tmp/ci.lock` as soon as QA is done. The workflow also releases it if the job dies holding it.
 - **When QA fails twice**, push the branch, comment the failing criteria and their output on the issue, set `ai:blocked`, and stop. Don't open the PR.
 - **After the PR opens**, comment on the issue with its link and one line per criterion, then set `ai:in-review`.

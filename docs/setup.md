@@ -61,3 +61,14 @@ Build claims the issue with `ai:in-progress` before it starts, so a second `go` 
 ## Toolchain
 
 Build and fix jobs start on a bare runner. If the repo has `.github/actions/ai-setup/action.yml`, they run it after checkout and before Claude starts. Make it a composite action that installs what the project's build and tests need, the same setup steps its CI uses.
+
+## Android phone
+
+To let QA use a real phone, run an adb server it's plugged into that the runner can reach, then set two repo variables:
+
+```sh
+gh variable set ADB_SERVER_SOCKET --body tcp:<host>:5037 --repo <owner/repo>
+gh variable set ANDROID_SERIAL --body <serial> --repo <owner/repo>
+```
+
+Jobs share the phone through a lock on it, as the `implement-issue` skill describes, and the workflow frees the lock if a job dies holding it. Keep the runner's adb version close to the server's, since a mismatched client kills the server.

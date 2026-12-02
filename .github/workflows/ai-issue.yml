@@ -8,6 +8,14 @@ on:
         description: Runner label for every job.
         type: string
         default: ubuntu-latest
+      adb-server-socket:
+        description: adb server with the test phone, such as tcp:<host>:5037. Empty means no phone.
+        type: string
+        default: ""
+      android-serial:
+        description: The phone's serial on that server.
+        type: string
+        default: ""
       build-timeout-minutes:
         type: number
         default: 60
@@ -212,6 +220,14 @@ jobs:
       # Each repo installs its own toolchain here, so Claude can build and test it.
       - if: hashFiles('.github/actions/ai-setup/action.yml') != ''
         uses: ./.github/actions/ai-setup
+      # Only when set: adb rejects an empty ADB_SERVER_SOCKET.
+      - if: inputs.adb-server-socket != ''
+        env:
+          SOCKET: ${{ inputs.adb-server-socket }}
+          SERIAL: ${{ inputs.android-serial }}
+        run: |
+          echo "ADB_SERVER_SOCKET=$SOCKET" >> "$GITHUB_ENV"
+          if [ -n "$SERIAL" ]; then echo "ANDROID_SERIAL=$SERIAL" >> "$GITHUB_ENV"; fi
       - id: bot
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -233,6 +249,11 @@ jobs:
             Use the issue-pipeline:implement-issue skill to build it.
             Read it with `gh issue view ${{ needs.route.outputs.number }} --comments`.
             Follow the CI mode rules in the issue-pipeline:github-issues skill.
+      - if: always() && env.ADB_SERVER_SOCKET != ''
+        run: |
+          command -v adb >/dev/null || exit 0
+          owner=$(adb shell cat /data/local/tmp/ci.lock/owner 2>/dev/null || true)
+          case "$owner" in "$GITHUB_RUN_ID "*) adb shell rm -rf /data/local/tmp/ci.lock ;; esac
       # A crash, timeout or cancel would leave the issue stuck in ai:in-progress.
       # Blocked lets the owner retry with "go". Fresh token: the first expires after an hour.
       - id: app-after
@@ -295,6 +316,14 @@ jobs:
       # Each repo installs its own toolchain here, so Claude can build and test it.
       - if: hashFiles('.github/actions/ai-setup/action.yml') != ''
         uses: ./.github/actions/ai-setup
+      # Only when set: adb rejects an empty ADB_SERVER_SOCKET.
+      - if: inputs.adb-server-socket != ''
+        env:
+          SOCKET: ${{ inputs.adb-server-socket }}
+          SERIAL: ${{ inputs.android-serial }}
+        run: |
+          echo "ADB_SERVER_SOCKET=$SOCKET" >> "$GITHUB_ENV"
+          if [ -n "$SERIAL" ]; then echo "ANDROID_SERIAL=$SERIAL" >> "$GITHUB_ENV"; fi
       - id: bot
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -318,6 +347,12 @@ jobs:
             Otherwise fix it on the checked-out branch, rerun the project's checks and the QA
             for the criteria it touches, refresh the proof in the PR description, push, and
             reply to each review thread with what changed. Don't open a new PR.
+            For Android QA, follow "Android Phone" in the issue-pipeline:implement-issue skill.
+      - if: always() && env.ADB_SERVER_SOCKET != ''
+        run: |
+          command -v adb >/dev/null || exit 0
+          owner=$(adb shell cat /data/local/tmp/ci.lock/owner 2>/dev/null || true)
+          case "$owner" in "$GITHUB_RUN_ID "*) adb shell rm -rf /data/local/tmp/ci.lock ;; esac
 
   cleanup:
     needs: route
