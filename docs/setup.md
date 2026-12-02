@@ -57,3 +57,7 @@ Build claims the issue with `ai:in-progress` before it starts, so a second `go` 
 - **User-owned repos only.** The owner check compares the sender with the repo owner, which for an org repo is the org, so nothing would ever run.
 - **Builds over an hour can fail to push.** App tokens expire after 60 minutes, and the build can't refresh its own. Keep `build-timeout-minutes` near 60 until that changes.
 - **Claude reads the issue with full shell access.** Only add `ai` to issues whose text you trust. Text someone else wrote could try to steer it, and the job's tokens are in its environment.
+
+## Toolchain
+
+Build and fix jobs start on a bare runner. If the repo has `.github/actions/ai-setup/action.yml`, they run it after checkout and before Claude starts. Make it a composite action that installs what the project's build and tests need, the same setup steps its CI uses.

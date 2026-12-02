@@ -209,6 +209,9 @@ jobs:
           token: ${{ steps.tools.outputs.token }}
           path: .ai-tools
       - run: echo .ai-tools >> .git/info/exclude
+      # Each repo installs its own toolchain here, so Claude can build and test it.
+      - if: hashFiles('.github/actions/ai-setup/action.yml') != ''
+        uses: ./.github/actions/ai-setup
       - id: bot
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -289,6 +292,9 @@ jobs:
           token: ${{ steps.tools.outputs.token }}
           path: .ai-tools
       - run: echo .ai-tools >> .git/info/exclude
+      # Each repo installs its own toolchain here, so Claude can build and test it.
+      - if: hashFiles('.github/actions/ai-setup/action.yml') != ''
+        uses: ./.github/actions/ai-setup
       - id: bot
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
