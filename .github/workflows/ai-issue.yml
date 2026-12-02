@@ -34,6 +34,8 @@ env:
   TOOLS_REPO: ai-tools
   PLUGIN_DIR: .ai-tools/plugins/issue-pipeline
   CLAUDE_TOOLS: Bash,Read,Write,Edit,Glob,Grep,Task,Agent,Skill,WebFetch,TodoWrite
+  # A headless run ends when the main agent stops, killing any subagent still running in the background.
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
 
 jobs:
   route:

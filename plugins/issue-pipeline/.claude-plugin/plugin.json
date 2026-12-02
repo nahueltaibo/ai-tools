@@ -1,6 +1,6 @@
 {
   "name": "issue-pipeline",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Plan, build and prove GitHub issues, from a chat or from GitHub Actions.",
   "author": {
     "name": "nahueltaibo"
