@@ -81,7 +81,8 @@ When `GITHUB_ACTIONS=true` or `AI_PIPELINE=unattended`, follow the CI mode rules
 
 1. **Take the lock:** `adb shell mkdir /data/local/tmp/ci.lock`. It succeeds for only one job. Then write `"${GITHUB_RUN_ID:-$AI_PIPELINE_RUN} $(date +%s)"` to `/data/local/tmp/ci.lock/owner`.
 2. **If it's taken**, read `owner`. Older than 30 minutes means a dead job: remove the lock and take it. Otherwise retry every 30 seconds for up to 10 minutes. Then skip the phone and say in the PR which Android criteria still need a manual check.
-3. **Prepare:** wake and unlock it (`input keyevent KEYCODE_WAKEUP`, `wm dismiss-keyguard`), install with `adb install -r`, and `pm clear` the app first.
+3. **Prepare:** wake and unlock it (`input keyevent KEYCODE_WAKEUP`, `wm dismiss-keyguard`), then install with `adb install -r`. Only after the install succeeds, `pm clear` the app you installed.
+   - **If the install fails**, follow the project's notes for that error, such as in `AGENTS.md`. With no notes, or if it still fails, release the lock and stop QA. Report the error, and don't clear, uninstall or touch any app on the phone.
 4. **Drive it:** `uiautomator dump` reads the screen, `input tap`, `input text` and `input swipe` act on it, and `adb exec-out screencap -p > <file>.png` takes screenshots.
 5. **Release:** `adb shell rm -rf /data/local/tmp/ci.lock` as soon as QA is done. The workflow or dispatcher also releases it if the run dies holding it.
 - **When QA fails twice**, push the branch, comment the failing criteria and their output on the issue, set `ai:blocked`, and stop. Don't open the PR.
