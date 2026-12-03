@@ -49,7 +49,7 @@ The main session decides on each point and revises the plan. Then ask the same r
 
 ## CI Mode
 
-When `GITHUB_ACTIONS=true`, follow the CI mode rules in the `github-issues` skill. For this skill that means:
+When `GITHUB_ACTIONS=true` or `AI_PIPELINE=unattended`, follow the CI mode rules in the `github-issues` skill. For this skill that means:
 
 - **Open questions that change the plan** go in one numbered issue comment before review starts. Set `ai:needs-info` and stop. The next run starts again from Draft, with the owner's answers.
 - **A change request** from the owner on a posted plan means revise the plan and run Review again.
