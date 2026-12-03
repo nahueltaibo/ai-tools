@@ -19,6 +19,12 @@ on:
       build-timeout-minutes:
         type: number
         default: 60
+      dispatch-url:
+        description: >-
+          A dispatcher that runs groom, build and fix in long-lived Claude sessions, such as http://<host>:8790/ring.
+          When set, those jobs only ring it. Empty runs them here.
+        type: string
+        default: ""
     secrets:
       AI_APP_ID:
         required: true
@@ -27,6 +33,8 @@ on:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
       PROJECT_TOKEN:
+        required: false
+      DISPATCH_TOKEN:
         required: false
 
 env:
@@ -135,7 +143,7 @@ jobs:
 
   groom:
     needs: route
-    if: needs.route.outputs.stage == 'groom'
+    if: needs.route.outputs.stage == 'groom' && inputs.dispatch-url == ''
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     concurrency:
@@ -185,7 +193,7 @@ jobs:
 
   build:
     needs: route
-    if: needs.route.outputs.stage == 'build'
+    if: needs.route.outputs.stage == 'build' && inputs.dispatch-url == ''
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.build-timeout-minutes }}
     concurrency:
@@ -282,7 +290,7 @@ jobs:
 
   fix:
     needs: route
-    if: needs.route.outputs.stage == 'fix'
+    if: needs.route.outputs.stage == 'fix' && inputs.dispatch-url == ''
     runs-on: ${{ inputs.runner }}
     # A fix rebuilds and reruns QA from a cold runner, as long as a build.
     timeout-minutes: ${{ inputs.build-timeout-minutes }}
@@ -366,6 +374,44 @@ jobs:
           command -v adb >/dev/null || exit 0
           owner=$(adb shell cat /data/local/tmp/ci.lock/owner 2>/dev/null || true)
           case "$owner" in "$GITHUB_RUN_ID "*) adb shell rm -rf /data/local/tmp/ci.lock ;; esac
+
+  ring:
+    needs: route
+    if: inputs.dispatch-url != '' && contains(fromJSON('["groom","build","fix","cleanup"]'), needs.route.outputs.stage)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    steps:
+      # Only which issue or PR and which stage. The dispatcher re-checks GitHub before acting.
+      - env:
+          URL: ${{ inputs.dispatch-url }}
+          TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ needs.route.outputs.number }}
+          MODE: ${{ needs.route.outputs.stage }}
+        run: |
+          curl -fsS --max-time 10 --retry 3 --retry-all-errors -X POST "$URL" \
+            -H "Authorization: Bearer $TOKEN" \
+            -d "{\"repo\":\"$REPO\",\"number\":$NUMBER,\"mode\":\"$MODE\"}"
+      # Route already claimed the issue for build. Unreached, it would sit in ai:in-progress.
+      - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
+        if: failure() && needs.route.outputs.stage == 'build'
+      - id: app
+        if: failure() && needs.route.outputs.stage == 'build'
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.AI_APP_ID }}
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - if: failure() && needs.route.outputs.stage == 'build'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ needs.route.outputs.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue edit "$ISSUE" --repo "$REPO" --add-label ai:blocked
+          gh issue edit "$ISSUE" --repo "$REPO" --remove-label ai:in-progress || true
+          gh issue comment "$ISSUE" --repo "$REPO" --body "Couldn't reach the dispatcher to start the build: $RUN_URL. Reply **go** to try again."
 
   cleanup:
     needs: route
