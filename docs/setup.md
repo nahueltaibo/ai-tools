@@ -55,8 +55,29 @@ Build claims the issue with `ai:in-progress` before it starts, so a second `go` 
 ## Limits
 
 - **User-owned repos only.** The owner check compares the sender with the repo owner, which for an org repo is the org, so nothing would ever run.
-- **Builds and fixes over an hour can fail to push.** App tokens expire after 60 minutes, and the build can't refresh its own. Keep `build-timeout-minutes` near 60 until that changes.
+- **Builds and fixes over an hour can fail to push in Actions.** App tokens expire after 60 minutes, and the build can't refresh its own. Keep `build-timeout-minutes` near 60, or use a [dispatcher](#dispatcher).
 - **Claude reads the issue with full shell access.** Only add `ai` to issues whose text you trust. Text someone else wrote could try to steer it, and the job's tokens are in its environment.
+
+## Dispatcher
+
+Actions jobs can't outlive their one-hour app token, and every run starts cold. A dispatcher fixes both: a service on your own machine that keeps one Claude session per issue, across groom, build and fix. You can watch and steer those sessions from the Claude app.
+
+Set `DISPATCH_URL` (a repo variable) and `DISPATCH_TOKEN` (a secret). Route then rings the URL instead of running the stage in Actions:
+
+```http
+POST <DISPATCH_URL>
+Authorization: Bearer <DISPATCH_TOKEN>
+
+{"repo": "<owner/repo>", "number": 42, "mode": "groom | build | fix | cleanup"}
+```
+
+- **The runner must reach it.** Use a self-hosted runner on the same network, and keep the port closed to everyone else.
+- **Re-check before acting.** The ring is only a hint. Look for the `ai` label before grooming, `ai:in-progress` before building, an open PR by the app before fixing, and a merged PR before cleaning up.
+- **Act as the app.** Sessions must post with the app's token, never the machine owner's login. Otherwise their comments look like the owner's.
+- **Set `AI_PIPELINE=unattended`** in the session, so the skills follow their CI mode rules.
+- **A failed ring blocks the build.** Route has already claimed the issue, so the issue moves to `ai:blocked` and `go` retries it.
+
+Merged PRs still drop their labels in Actions. The dispatcher only closes its session.
 
 ## Toolchain
 
