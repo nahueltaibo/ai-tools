@@ -25,6 +25,7 @@ flowchart TD
 
 - If it's a GitHub issue, follow the `github-issues` skill to start it: read it, check acceptance criteria, mark it In Progress.
 - Branch off the default branch. Use the repo's naming convention, or `<issue>-<short-slug>`.
+- **Look for an earlier attempt first.** A branch for the issue on origin, or a PR that closes it, means a build stopped partway. Check it out and continue from where it stopped: rerun the checks, finish what's missing, and update that PR instead of opening another.
 
 ## Implement
 

@@ -47,10 +47,11 @@ Every event first hits a small `route` job. It ignores anything not sent by the 
 | Comment on an issue | status `ai:needs-info` | groom |
 | Comment on an issue | status `ai:awaiting-approval` or `ai:blocked`, first line outside a quote is `go`, `lgtm` or `ship it` | build |
 | Comment on an issue | the same statuses, anything else | groom |
+| Comment on an issue | status `ai:in-progress`, first line outside a quote is `go`, `lgtm` or `ship it` | build, continuing an earlier attempt |
 | Comment or review on a PR the app opened | review isn't an approval | fix |
 | PR merged | | cleanup: drops the pipeline labels from the issues it closed |
 
-Build claims the issue with `ai:in-progress` before it starts, so a second `go` doesn't start a second build. If it crashes, times out or is cancelled, the issue moves to `ai:blocked` with a link to the run, and `go` retries it.
+Build claims the issue with `ai:in-progress` before it starts. If it crashes, times out or is cancelled, the issue moves to `ai:blocked` with a link to the run, and `go` retries it. A build that dies too hard to release its claim leaves `ai:in-progress` behind, and `go` works there too. Either way, the build finds the branch or PR the earlier attempt left and continues from it. In Actions, builds for one issue run one at a time. A dispatcher should ignore `go` while that issue's build is still running.
 
 ## Limits
 

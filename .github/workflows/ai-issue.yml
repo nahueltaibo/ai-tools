@@ -113,6 +113,8 @@ jobs:
                   ai:needs-info) stage=groom ;;
                   ai:awaiting-approval|ai:blocked)
                     if is_approval; then stage=build; else stage=groom; fi ;;
+                  # A build that died without releasing its claim. The build picks up its branch or PR.
+                  ai:in-progress) is_approval && stage=build ;;
                 esac
               fi
               ;;
@@ -135,7 +137,9 @@ jobs:
           if [ "$stage" = build ]; then
             # Claim the issue now, so a second "go" can't start a second build.
             old=$(status_label "$number")
-            gh issue edit "$number" --repo "$REPO" --add-label ai:in-progress ${old:+--remove-label "$old"}
+            if [ "$old" != ai:in-progress ]; then
+              gh issue edit "$number" --repo "$REPO" --add-label ai:in-progress ${old:+--remove-label "$old"}
+            fi
           fi
 
           echo "route: $GITHUB_EVENT_NAME #$number -> $stage"
