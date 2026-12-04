@@ -7,7 +7,7 @@ What a repo needs before the issue pipeline can run on it.
 Claude acts through its own GitHub App, so everything it does shows as `<app-name>[bot]` and a PR it opens still triggers CI. Create the app once, at **github.com → Settings → Developer settings → GitHub Apps → New GitHub App**:
 
 - **Webhook:** turn it off. Actions gets its events from the repo.
-- **Repository permissions:** Contents, Issues, Pull requests and Workflows read and write. Actions, Checks and Metadata read. Workflows lets a fix touch `.github/workflows`, and Actions and Checks let Claude read CI results.
+- **Repository permissions:** Contents, Issues, Pull requests and Workflows read and write. Actions, Checks and Metadata read. Workflows lets a fix touch `.github/workflows`, and Actions and Checks let Claude read CI results. Actions at read and write also lets route rerun a failed CI run once before it spends a repair on it.
 - **Where it can be installed:** only on this account.
 
 Then generate a private key, and install the app on `ai-tools` and on each repo that uses the pipeline. Jobs use it to check out the plugin from `ai-tools`, which may be private.
@@ -39,7 +39,7 @@ Turn on **Settings → General → Automatically delete head branches**, so merg
 
 ## How a run is routed
 
-Every event first hits a small `route` job. It ignores anything not sent by the repo owner, then picks one stage:
+Every event first hits a small `route` job. It ignores anything not sent by the repo owner, except merges, failed CI and pushes to the default branch. Then it picks one stage:
 
 | Event | Condition | Stage |
 | --- | --- | --- |
@@ -50,6 +50,11 @@ Every event first hits a small `route` job. It ignores anything not sent by the 
 | Comment on an issue | status `ai:in-progress`, first line outside a quote is `go`, `lgtm` or `ship it` | build, continuing an earlier attempt |
 | Comment or review on a PR the app opened | review isn't an approval | fix |
 | PR merged | | cleanup: drops the pipeline labels from the issues it closed |
+| CI failed on the latest commit of a PR the app opened | first attempt, and the app can write Actions | none: route reruns the failed jobs |
+| The same | otherwise | repair |
+| Push to the default branch | a PR the app opened now conflicts | repair, once per conflicting PR |
+
+Repair comments on the PR first, so you see why it started. It runs at most once per commit or conflict, and 3 times per PR. After that it comments that it stopped, and a comment from you starts a fix as usual. It never merges.
 
 Build claims the issue with `ai:in-progress` before it starts. If it crashes, times out or is cancelled, the issue moves to `ai:blocked` with a link to the run, and `go` retries it. A build that dies too hard to release its claim leaves `ai:in-progress` behind, and `go` works there too. Either way, the build finds the branch or PR the earlier attempt left and continues from it. In Actions, builds for one issue run one at a time. A dispatcher should ignore `go` while that issue's build is still running.
 
@@ -69,11 +74,11 @@ Set `DISPATCH_URL` (a repo variable) and `DISPATCH_TOKEN` (a secret). Route then
 POST <DISPATCH_URL>
 Authorization: Bearer <DISPATCH_TOKEN>
 
-{"repo": "<owner/repo>", "number": 42, "mode": "groom | build | fix | cleanup"}
+{"repo": "<owner/repo>", "number": 42, "mode": "groom | build | fix | repair | cleanup"}
 ```
 
 - **The runner must reach it.** Use a self-hosted runner on the same network, and keep the port closed to everyone else.
-- **Re-check before acting.** The ring is only a hint. Look for the `ai` label before grooming, `ai:in-progress` before building, an open PR by the app before fixing, and a merged PR before cleaning up.
+- **Re-check before acting.** The ring is only a hint. Look for the `ai` label before grooming, `ai:in-progress` before building, an open PR by the app before fixing or repairing, and a merged PR before cleaning up.
 - **Act as the app.** Sessions must post with the app's token, never the machine owner's login. Otherwise their comments look like the owner's.
 - **Set `AI_PIPELINE=unattended`** in the session, so the skills follow their CI mode rules.
 - **A failed ring blocks the build.** Route has already claimed the issue, so the issue moves to `ai:blocked` and `go` retries it.
