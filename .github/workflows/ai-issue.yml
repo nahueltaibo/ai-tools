@@ -45,23 +45,20 @@ env:
   # A headless run ends when the main agent stops, killing any subagent still running in the background.
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
   FIX_ASK: >-
-    Read it all: `gh pr view --comments` and `gh api repos/{owner}/{repo}/pulls/<number>/comments`.
+    The repo owner left feedback on it. Read it all: `gh pr view --comments` and its review comments through `gh api`.
     Only the owner's feedback counts. If it asks for nothing, reply saying so and stop.
     Otherwise fix it on the checked-out branch, rerun the project's checks and the QA for the criteria it touches,
-    refresh the proof in the PR description, push, and reply to each review thread with what changed. Don't open a new PR.
+    refresh the proof in the PR description, push, and reply to each review thread with what changed.
   REPAIR_ASK: >-
-    Its CI failed or it conflicts with its base branch. The latest PR comment says which. Nobody asked for other changes.
-    For a conflict, merge the base branch from origin and resolve each conflict so both sides keep working.
-    For a failed check, read its log with `gh run view <run id> --log-failed`.
-    A failure outside the code, such as a network error or a dead runner, needs a rerun, not a change:
-    run `gh run rerun <run id> --failed`, and if that's refused, say so on the PR and stop.
-    Otherwise fix the cause without dropping what the PR does. Rerun the project's checks and the QA for the criteria it touches,
-    push, and comment on the PR with the cause and what changed. Don't open a new PR.
+    Its CI failed or it conflicts with its base branch. Find out which with `gh pr view` and `gh pr checks`, and fix that only.
+    A failure outside the code, such as a network error, needs `gh run rerun --failed`, not a change.
+    Rerun the project's checks and the QA for the criteria your change touches, push, and comment on the PR with the cause and the fix.
+    If you already commented 3 repairs on this PR, comment that you're stopping, and stop.
 
 jobs:
   route:
     # Only the repo owner drives Claude; bots, our own app included, never do. A merge by anyone cleans up,
-    # and failed CI or a push to the default branch checks the app's own PRs. Fork PRs get no secrets.
+    # and failed CI or a push to the default branch looks for the app's PRs to repair. Fork PRs get no secrets.
     if: >-
       (github.event.sender.login == github.repository_owner && (
         (github.event_name == 'issues' && github.event.label.name == 'ai') ||
@@ -82,7 +79,7 @@ jobs:
     outputs:
       stage: ${{ steps.route.outputs.stage }}
       number: ${{ steps.route.outputs.number }}
-      # The issues or PRs the stage acts on, as a JSON list. Only repair can have more than one.
+      # All of them as a JSON list. Only a push to the default branch can repair several PRs.
       numbers: ${{ steps.route.outputs.numbers }}
     steps:
       - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
@@ -92,25 +89,15 @@ jobs:
           app-id: ${{ secrets.AI_APP_ID }}
           private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
           permission-issues: write
-          permission-pull-requests: write
-      # Reruns a failed CI run once before repairing it. Needs the app's Actions permission at write.
-      - id: rerun
-        if: github.event_name == 'workflow_run' && github.event.workflow_run.run_attempt == 1
-        continue-on-error: true
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.AI_APP_ID }}
-          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
-          permission-actions: write
+          permission-pull-requests: read
       - id: route
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          RERUN_TOKEN: ${{ steps.rerun.outputs.token }}
           BOT: ${{ steps.app.outputs.app-slug }}[bot]
           REPO: ${{ github.repository }}
         run: |
           ev="$GITHUB_EVENT_PATH"
-          stage=none number="" repair=()
+          stage=none number=""
 
           status_label() { # the issue's current ai:* status, if any
             gh issue view "$1" --repo "$REPO" --json labels \
@@ -121,20 +108,6 @@ jobs:
           }
           pr_author() {
             gh api "repos/$REPO/pulls/$1" --jq .user.login  # REST gives slug[bot]; gh pr view gives app/slug
-          }
-          # One repair per cause and 3 per PR, so a fix that keeps failing can't loop.
-          queue_repair() { # PR number, cause, what happened
-            local seen count
-            seen=$(gh api "repos/$REPO/issues/$1/comments" --paginate \
-              --jq ".[] | select(.user.login == \"$BOT\") | .body" | grep -o '<!-- ai-repair [^ ]* -->' || true)
-            grep -qF -e "<!-- ai-repair $2 -->" -e "<!-- ai-repair stopped -->" <<<"$seen" && return
-            count=$(grep -c . <<<"$seen" || true)
-            if [ "$count" -ge 3 ]; then
-              gh pr comment "$1" --repo "$REPO" --body "$3. Auto-repair already ran 3 times here, so it stops. Comment to ask for a fix. <!-- ai-repair stopped -->"
-              return
-            fi
-            gh pr comment "$1" --repo "$REPO" --body "$3. Trying to repair it. <!-- ai-repair $2 -->"
-            repair+=("$1")
           }
           # Approval is an explicit word on the first line the owner wrote, past any quoted reply.
           is_approval() {
@@ -173,38 +146,20 @@ jobs:
               [ "$(jq -r '.pull_request.merged' "$ev")" = true ] && stage=cleanup
               ;;
             workflow_run)
-              sha=$(jq -r '.workflow_run.head_sha' "$ev")
-              run_id=$(jq -r '.workflow_run.id' "$ev")
-              # Only the app's open PR, and only while this run is for its latest commit.
-              pr=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%/*}:$(jq -r '.workflow_run.head_branch' "$ev")" \
-                --jq ".[] | select(.user.login == \"$BOT\" and .head.sha == \"$sha\") | .number")
-              if [ -n "$pr" ]; then
-                if [ -n "$RERUN_TOKEN" ] && GH_TOKEN="$RERUN_TOKEN" gh run rerun "$run_id" --failed --repo "$REPO"; then
-                  echo "reran the failed jobs of run $run_id once"
-                else
-                  queue_repair "$pr" "ci:$sha" "CI failed on ${sha:0:7}: $(jq -r '.workflow_run.html_url' "$ev")"
-                fi
-              fi
+              # The app's open PR for the branch CI failed on. Claude reads the failure itself.
+              number=$(gh pr list --repo "$REPO" --head "$(jq -r '.workflow_run.head_branch' "$ev")" \
+                --author "app/${BOT%"[bot]"}" --json number --jq '.[].number')
+              [ -n "$number" ] && stage=repair
               ;;
             push)
-              base=$(jq -r '.ref' "$ev"); base=${base#refs/heads/}
-              after=$(jq -r '.after' "$ev")
-              for pr in $(gh api "repos/$REPO/pulls?state=open&base=$base&per_page=100" --jq ".[] | select(.user.login == \"$BOT\") | .number"); do
-                # GitHub works out mergeability after a push, so ask until it answers.
-                for _ in $(seq 12); do
-                  mergeable=$(gh api "repos/$REPO/pulls/$pr" --jq '.mergeable')
-                  [ "$mergeable" != null ] && break
-                  sleep 5
-                done
-                if [ "$mergeable" = false ]; then
-                  queue_repair "$pr" "conflict:$after" "This PR conflicts with $base after ${after:0:7}"
-                fi
-              done
+              # Every app PR this push left conflicting. GitHub works out mergeability a little after a push.
+              sleep 30
+              number=$(gh pr list --repo "$REPO" --author "app/${BOT%"[bot]"}" --json number,mergeable \
+                --jq '.[] | select(.mergeable == "CONFLICTING") | .number')
+              [ -n "$number" ] && stage=repair
               ;;
           esac
 
-          if [ ${#repair[@]} -gt 0 ]; then stage=repair; fi
-          numbers=$(printf '%s\n' "${repair[@]}" ${number:+"$number"} | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)')
           if [ "$stage" = build ]; then
             # Claim the issue now, so a second "go" can't start a second build.
             old=$(status_label "$number")
@@ -214,7 +169,8 @@ jobs:
           fi
 
           echo "route: $GITHUB_EVENT_NAME #$number -> $stage"
-          { echo "stage=$stage"; echo "number=$number"; echo "numbers=$numbers"; } >> "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2086 # number can hold several PRs, one per word
+          { echo "stage=$stage"; echo "number=${number%%[[:space:]]*}"; echo "numbers=$(jq -cn '$ARGS.positional | map(tonumber)' --args $number)"; } >> "$GITHUB_OUTPUT"
 
   groom:
     needs: route
@@ -441,7 +397,9 @@ jobs:
           claude_args: --max-turns 120 --plugin-dir ${{ env.PLUGIN_DIR }} --allowedTools ${{ env.CLAUDE_TOOLS }}
           prompt: |
             You run in GitHub Actions, in CI mode, on ${{ github.repository }}.
-            ${{ needs.route.outputs.stage == 'repair' && format('You opened PR #{0}. {1}', matrix.number, env.REPAIR_ASK) || format('You opened PR #{0}, and the repo owner left feedback on it. {1}', matrix.number, env.FIX_ASK) }}
+            You opened PR #${{ matrix.number }}, checked out here.
+            ${{ needs.route.outputs.stage == 'repair' && env.REPAIR_ASK || env.FIX_ASK }}
+            Don't open a new PR.
             If something stops you, reply on the PR with what's missing before you finish.
             For Android QA, follow "Android Phone" in the issue-pipeline:implement-issue skill.
       - if: always() && env.ADB_SERVER_SOCKET != ''
