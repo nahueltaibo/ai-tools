@@ -10,6 +10,13 @@ on:
     types: [submitted]
   pull_request:
     types: [closed]
+  # Repairs the app's PRs when CI fails or the default branch moves under them.
+  # List the repo's CI workflows by name, and use its default branch.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  push:
+    branches: [main]
 
 permissions:
   contents: read

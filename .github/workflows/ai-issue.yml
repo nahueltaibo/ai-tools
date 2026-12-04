@@ -44,11 +44,18 @@ env:
   CLAUDE_TOOLS: Bash,Read,Write,Edit,Glob,Grep,Task,Agent,Skill,WebFetch,TodoWrite
   # A headless run ends when the main agent stops, killing any subagent still running in the background.
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+  FIX_ASK: >-
+    Please address the repo owner feedback on the PR.
+    Rerun the project's checks and the QA for the criteria it touches, refresh the proof in the PR description, push, and reply to each review thread with what changed.
+  REPAIR_ASK: >-
+    Find out what's failing on this PR, and fix that only.
+    Rerun the project's checks and the QA for the criteria your change touches, push, and comment on the PR with the cause and the fix.
+    If you already commented 3 repairs on this PR, comment that you're stopping, and stop.
 
 jobs:
   route:
-    # Only the repo owner drives Claude; bots, our own app included, never do. A merge
-    # by anyone cleans up, but fork PRs get no secrets. Other events never start a runner.
+    # Only the repo owner drives Claude; bots, our own app included, never do. A merge by anyone cleans up,
+    # and failed CI or a push to the default branch looks for the app's PRs to repair. Fork PRs get no secrets.
     if: >-
       (github.event.sender.login == github.repository_owner && (
         (github.event_name == 'issues' && github.event.label.name == 'ai') ||
@@ -58,13 +65,19 @@ jobs:
       )) || (
         github.event_name == 'pull_request' && github.event.pull_request.merged &&
         github.event.pull_request.head.repo.full_name == github.repository
+      ) || (
+        github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      ) || (
+        github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       )
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     outputs:
       stage: ${{ steps.route.outputs.stage }}
       number: ${{ steps.route.outputs.number }}
-      branch: ${{ steps.route.outputs.branch }}
+      # All of them as a JSON list. Only a push to the default branch can repair several PRs.
+      numbers: ${{ steps.route.outputs.numbers }}
     steps:
       - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
       - id: app
@@ -81,7 +94,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           ev="$GITHUB_EVENT_PATH"
-          stage=none number="" branch=""
+          stage=none number=""
 
           status_label() { # the issue's current ai:* status, if any
             gh issue view "$1" --repo "$REPO" --json labels \
@@ -129,11 +142,21 @@ jobs:
               number=$(jq -r '.pull_request.number' "$ev")
               [ "$(jq -r '.pull_request.merged' "$ev")" = true ] && stage=cleanup
               ;;
+            workflow_run)
+              # The app's open PR for the branch CI failed on. Claude reads the failure itself.
+              number=$(gh pr list --repo "$REPO" --head "$(jq -r '.workflow_run.head_branch' "$ev")" \
+                --author "app/${BOT%"[bot]"}" --json number --jq '.[].number')
+              [ -n "$number" ] && stage=repair
+              ;;
+            push)
+              # Every app PR this push left conflicting. GitHub works out mergeability a little after a push.
+              sleep 30
+              number=$(gh pr list --repo "$REPO" --author "app/${BOT%"[bot]"}" --json number,mergeable \
+                --jq '.[] | select(.mergeable == "CONFLICTING") | .number')
+              [ -n "$number" ] && stage=repair
+              ;;
           esac
 
-          if [ "$stage" = fix ]; then
-            branch=$(gh pr view "$number" --repo "$REPO" --json headRefName --jq .headRefName)
-          fi
           if [ "$stage" = build ]; then
             # Claim the issue now, so a second "go" can't start a second build.
             old=$(status_label "$number")
@@ -143,7 +166,8 @@ jobs:
           fi
 
           echo "route: $GITHUB_EVENT_NAME #$number -> $stage"
-          { echo "stage=$stage"; echo "number=$number"; echo "branch=$branch"; } >> "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2086 # number can hold several PRs, one per word
+          { echo "stage=$stage"; echo "number=${number%%[[:space:]]*}"; echo "numbers=$(jq -cn '$ARGS.positional | map(tonumber)' --args $number)"; } >> "$GITHUB_OUTPUT"
 
   groom:
     needs: route
@@ -294,12 +318,16 @@ jobs:
 
   fix:
     needs: route
-    if: needs.route.outputs.stage == 'fix' && inputs.dispatch-url == ''
+    if: contains(fromJSON('["fix","repair"]'), needs.route.outputs.stage) && inputs.dispatch-url == ''
     runs-on: ${{ inputs.runner }}
     # A fix rebuilds and reruns QA from a cold runner, as long as a build.
     timeout-minutes: ${{ inputs.build-timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        number: ${{ fromJSON(needs.route.outputs.numbers) }}
     concurrency:
-      group: ai-${{ github.repository }}-pr-${{ needs.route.outputs.number }}
+      group: ai-${{ github.repository }}-pr-${{ matrix.number }}
     steps:
       - uses: nahueltaibo/ai-tools/.github/actions/ensure-gh@main
       - id: app
@@ -316,8 +344,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           token: ${{ steps.app.outputs.token }}
-          ref: ${{ needs.route.outputs.branch }}
           fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh pr checkout ${{ matrix.number }}
       - id: tools
         uses: actions/create-github-app-token@v3
         with:
@@ -356,7 +386,7 @@ jobs:
           # Private repos only: the transcript can quote code and issue text.
           show_full_output: ${{ github.event.repository.private }}
           # The action distrusts bot-authored PRs and blocks builds. Route only sends same-repo
-          # PRs this app opened, on the owner's word, and build already ran this code.
+          # PRs this app opened, and build already ran this code.
           restrict_untrusted_prs: "false"
           github_token: ${{ steps.app.outputs.token }}
           bot_name: ${{ steps.app.outputs.app-slug }}[bot]
@@ -364,13 +394,9 @@ jobs:
           claude_args: --max-turns 120 --plugin-dir ${{ env.PLUGIN_DIR }} --allowedTools ${{ env.CLAUDE_TOOLS }}
           prompt: |
             You run in GitHub Actions, in CI mode, on ${{ github.repository }}.
-            You opened PR #${{ needs.route.outputs.number }}, and the repo owner left feedback on it.
-            Read it all: `gh pr view ${{ needs.route.outputs.number }} --comments` and
-            `gh api repos/${{ github.repository }}/pulls/${{ needs.route.outputs.number }}/comments`.
-            Only the owner's feedback counts. If it asks for nothing, reply saying so and stop.
-            Otherwise fix it on the checked-out branch, rerun the project's checks and the QA
-            for the criteria it touches, refresh the proof in the PR description, push, and
-            reply to each review thread with what changed. Don't open a new PR.
+            You opened PR #${{ matrix.number }}, checked out here.
+            ${{ needs.route.outputs.stage == 'repair' && env.REPAIR_ASK || env.FIX_ASK }}
+            Don't open a new PR.
             If something stops you, reply on the PR with what's missing before you finish.
             For Android QA, follow "Android Phone" in the issue-pipeline:implement-issue skill.
       - if: always() && env.ADB_SERVER_SOCKET != ''
@@ -381,16 +407,20 @@ jobs:
 
   ring:
     needs: route
-    if: inputs.dispatch-url != '' && contains(fromJSON('["groom","build","fix","cleanup"]'), needs.route.outputs.stage)
+    if: inputs.dispatch-url != '' && contains(fromJSON('["groom","build","fix","repair","cleanup"]'), needs.route.outputs.stage)
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        number: ${{ fromJSON(needs.route.outputs.numbers) }}
     steps:
       # Only which issue or PR and which stage. The dispatcher re-checks GitHub before acting.
       - env:
           URL: ${{ inputs.dispatch-url }}
           TOKEN: ${{ secrets.DISPATCH_TOKEN }}
           REPO: ${{ github.repository }}
-          NUMBER: ${{ needs.route.outputs.number }}
+          NUMBER: ${{ matrix.number }}
           MODE: ${{ needs.route.outputs.stage }}
         run: |
           curl -fsS --max-time 10 --retry 3 --retry-all-errors -X POST "$URL" \
