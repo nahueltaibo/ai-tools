@@ -45,13 +45,10 @@ env:
   # A headless run ends when the main agent stops, killing any subagent still running in the background.
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
   FIX_ASK: >-
-    The repo owner left feedback on it. Read it all: `gh pr view --comments` and its review comments through `gh api`.
-    Only the owner's feedback counts. If it asks for nothing, reply saying so and stop.
-    Otherwise fix it on the checked-out branch, rerun the project's checks and the QA for the criteria it touches,
-    refresh the proof in the PR description, push, and reply to each review thread with what changed.
+    Please address the repo owner feedback on the PR.
+    Rerun the project's checks and the QA for the criteria it touches, refresh the proof in the PR description, push, and reply to each review thread with what changed.
   REPAIR_ASK: >-
-    Its CI failed or it conflicts with its base branch. Find out which with `gh pr view` and `gh pr checks`, and fix that only.
-    A failure outside the code, such as a network error, needs `gh run rerun --failed`, not a change.
+    Find out what's failing on this PR, and fix that only.
     Rerun the project's checks and the QA for the criteria your change touches, push, and comment on the PR with the cause and the fix.
     If you already commented 3 repairs on this PR, comment that you're stopping, and stop.
 
