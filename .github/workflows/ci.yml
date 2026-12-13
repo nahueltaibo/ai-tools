@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Validate plugin marketplace
+        run: npx -y @anthropic-ai/claude-code plugin validate .
+      - name: Shellcheck
+        run: shellcheck scripts/*.sh
